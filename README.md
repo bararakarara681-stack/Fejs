@@ -1,0 +1,55 @@
+# Fejs · Proportio Studio
+
+Lokalny panel obsługi zapytań o meble. Next.js 15, Prisma 7, SQLite i pojedynczy worker Node.js. Interfejs i generator szablonowy działają bez kluczy API. Domyślna symulacja nie publikuje na Facebooku.
+
+## Uruchomienie
+
+Na Linuksie z Node.js 24 i npm, w katalogu repozytorium:
+
+```sh
+cp -n .env.example .env
+npm ci
+npm run setup
+npm run dev
+```
+
+W drugim terminalu uruchom `npm run worker`. Otwórz panel na 127.0.0.1, port 3000. Wersję produkcyjną buduje `npm run build`, uruchamia `npm start`. Wskaźnik workera gaśnie po 30 sekundach bez sygnału. Proces działa co 2 sekundy, panel odświeża się co 4 sekundy.
+
+Alternatywnie po przygotowaniu .env uruchom `docker compose up --build -d`. Sprawdź `docker compose ps` i `docker compose logs worker`. Zatrzymaj przez `docker compose down`. Baza i zdjęcia pozostają w wolumenie store. Uruchomienie bez Dockera używa osobnego katalogu data. Nie łącz obu instancji z tą samą bazą. Używaj dokładnie jednego workera na bazę. Przed aktualizacją zatrzymaj usługi i wykonaj kopię całego katalogu danych.
+
+Panel nie ma logowania. Używaj wyłącznie na zaufanym komputerze lub w tunelu SSH do portu lokalnego. Nie wystawiaj publicznie. API wymaga lokalnego nagłówka Host i tego samego Origin przy zapisach. Dane leadów i zdjęcia są przechowywane lokalnie bez szyfrowania aplikacyjnego.
+
+## Obsługa
+
+1. Dodaj link w formacie `https://facebook.com/groups/123/permalink/456/` lub `https://facebook.com/123/posts/456/`. Opis jest opcjonalny. Sam link daje szablon ogólny, aplikacja nie pobiera treści z Facebooka.
+2. Filtry odległości i ceny uwzględniają wyłącznie znane wartości. Minimum porównuje dolną granicę wyceny klienta. Prefiks sprawdzany jest także dla wpisów ręcznych o tytule „Zapytanie o meble”. Ten sam URL zawsze wskazuje pierwotny rekord, również po symulacji lub błędzie. Podobieństwo opisu w grupie od 85% w oknie domyślnie 24 h pomija powtórki.
+3. System planuje komentarz od razu i wiadomość po minucie. W galerii można dodać zdjęcia JPG, PNG i WebP do 8 MB. Najnowsza pasująca realizacja jest podglądem do ręcznego użycia. Zapisany tryb symulacji nigdy nie zmienia się we wpis produkcyjny. Globalna symulacja obejmuje także oczekujące zadania w momencie wykonania. Pauza zatrzymuje kolejne zadania. Nie wycofuje operacji już wysłanych ani nie blokuje przyjmowania leadów i generowania tekstów.
+4. W grupach operator kopiuje komentarz, otwiera post i oznacza zadanie jako wykonane. Firma odpowiada pod własną nazwą. Brak automatycznych rekomendacji z innych kont. Dziennik pokazuje 300 ostatnich zdarzeń, panel 150 ostatnich leadów oraz wszystkie z otwartymi zadaniami.
+5. Przy nieznanym wyniku wysyłki sprawdź stan w Meta przed ręczną interwencją. Worker nie ponawia wysyłki automatycznie. Po starcie oznacza przerwane wysyłki jako UNKNOWN_DELIVERY. Limity dzienne obejmują potwierdzone wysyłki przez API.
+
+## Integracje opcjonalne
+
+- Uzupełnij .env i zrestartuj oba procesy. Nie zapisuj sekretów w Git. BRAND_FANPAGE_NAME oraz BRAND_REALIZATIONS_URL ustawiają podpis i link.
+- Discord wymaga DISCORD_BOT_TOKEN, DISCORD_LEADS_CHANNEL_ID, dostępu do kanału oraz włączenia Message Content Intent. Użyj zaufanego kanału. Bot przyjmuje nowe wiadomości zawierające link i pierwszy embed, także z webhooków. DISCORD_ALERT_WEBHOOK_URL służy do powiadomień o problemie z tokenem Meta.
+- AI_PROVIDER i AI_MODEL inicjalizują ustawienia tylko przy pierwszym uruchomieniu. Zmiany zapisuj w Regułach i AI. Dla openai lub gemini ustaw AI_API_KEY właściwego dostawcy. Domyślne modele to gpt-4o-mini i gemini-2.5-flash. Tekst leada trafi do dostawcy również w symulacji. Stosuj local do testów offline. Walidacja wypowiedzi jest heurystyczna, przed włączeniem wysyłki sprawdź wyniki i uprawnienia.
+- Meta wymaga uprawnionego tokenu strony np. META_TOKEN_STUDIO w .env. W panelu podaj nazwę zmiennej i numeryczne ID strony. Zweryfikuj META_GRAPH_VERSION i uprawnienia do komentarzy i Messengera. Automatyczny komentarz dotyczy tylko zgodnego ID strony. Odpowiedź w Messengerze wymaga podania w formularzu właściwej strony, PSID i czasu rzeczywistej wiadomości przychodzącej z ostatnich 24 h. Operator potwierdza te dane. System nie odczytuje skrzynki ani nie inicjuje kontaktu z autorami postów. Bez tych danych zadanie otrzymuje DM_BLOCKED. Brak lub wygaśnięcie tokenu zatrzymuje konto. Po wymianie tokenu i restarcie wznów konto w panelu.
+
+## Weryfikacja
+
+```sh
+npm run check
+npm test
+npm run build
+```
+
+Testy Vitest używają baz tymczasowych i atrap usług. Test interfejsu tworzy rekord, dlatego uruchamiaj go tylko na nowej bazie z domyślną symulacją i lokalnym generatorem. Po buildzie w pierwszym terminalu:
+
+```sh
+export DATABASE_URL="file:$(mktemp -d)/smoke.db"
+node migrate.mjs
+npm start -- -p 3100
+```
+
+W drugim terminalu wykonaj `npm run smoke`. W razie potrzeby ustaw CHROMIUM na ścieżkę przeglądarki. Test sprawdza widoki desktopowe i mobilne.
+
+Migracje wykonuje migrate.mjs przez node:sqlite i PRAGMA user_version. Prisma używa adaptera libSQL. Skrypt setup wskazuje /dev/null jako nieużywaną ścieżkę natywnego silnika schematu wyłącznie na czas generowania klienta JS. Nie wymaga pobierania tego silnika. Przy zmianach schematu aktualizuj też wersjonowane migracje SQL i ich obsługę.

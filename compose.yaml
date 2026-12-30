@@ -1,0 +1,25 @@
+x-fejs: &fejs
+  build: .
+  image: fejs:local
+  env_file: .env
+  volumes:
+    - store:/app/data
+  restart: unless-stopped
+services:
+  web:
+    <<: *fejs
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/state').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  worker:
+    <<: *fejs
+    depends_on:
+      web:
+        condition: service_healthy
+    command: ["./node_modules/.bin/tsx", "worker.ts"]
+volumes:
+  store:

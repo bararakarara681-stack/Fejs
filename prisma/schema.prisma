@@ -1,0 +1,80 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "sqlite"
+}
+model Settings {
+ id Int @id @default(1)
+ paused Boolean @default(false)
+ dry Boolean @default(true)
+ maxKm Int @default(0)
+ minPrice Int @default(0)
+ prefix String @default("")
+ hours Int @default(24)
+ daily Int @default(30)
+ prompt String @default("Pisz naturalnie i krótko. Zaproś do rozmowy o pomiarze.")
+ provider String @default("local")
+ model String @default("")
+}
+model Lead {
+ id Int @id @default(autoincrement())
+ createdAt DateTime @default(now())
+ url String @unique
+ groupKey String
+ source String
+ title String
+ description String
+ location String
+ category String
+ km Int?
+ min Int?
+ max Int?
+ fields Json
+ status String
+ reason String?
+ dry Boolean
+ recipient String?
+ inboundAt DateTime?
+ tasks Task[]
+ @@index([groupKey,createdAt])
+}
+model Task {
+ id Int @id @default(autoincrement())
+ leadId Int
+ lead Lead @relation(fields:[leadId],references:[id])
+ kind String
+ text String
+ status String @default("QUEUED")
+ due DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ accountId Int?
+ account Account? @relation(fields:[accountId],references:[id])
+ mediaId Int?
+ reason String?
+ @@unique([leadId,kind])
+ @@index([status,due])
+}
+model Account {
+ id Int @id @default(autoincrement())
+ name String
+ pageId String @unique
+ tokenName String
+ active Boolean @default(true)
+ health String @default("UNKNOWN")
+ daily Int @default(10)
+ tasks Task[]
+}
+model Media {
+ id Int @id @default(autoincrement())
+ category String
+ file String @unique
+}
+model Log {
+ id Int @id @default(autoincrement())
+ createdAt DateTime @default(now())
+ leadId Int?
+ accountId Int?
+ event String
+ level String @default("INFO")
+}
