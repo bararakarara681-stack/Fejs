@@ -1,7 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { filter, similar, generate, parse } from "./core";
-import { groupPage, publish } from "./facebook";
-import type { BrowserContext } from "patchright";
+import { groupPage } from "./facebook";
+import { runComment, type BrowserFactory } from "./comment-runner";
 import { deliver } from "./meta";
 type DB = PrismaClient | Prisma.TransactionClient;
 export async function settings(db: DB) {
@@ -49,11 +49,21 @@ export async function ingest(
         createdAt: { gte: new Date(Date.now() - s.hours * 3600000) },
         status: { notIn: ["SKIPPED", "FAILED"] },
       },
-      select: { description: true },
+      select: { description: true, fields: true },
     });
-    const reason = recent.some((x) => similar(x.description, input.description))
-      ? "DUPLICATE"
-      : filter(input, s);
+    const author = input.fields["ID autora"]?.trim();
+    const sameAuthor =
+      author &&
+      /^\d+$/.test(author) &&
+      recent.some(
+        (x) =>
+          (x.fields as Record<string, string>)["ID autora"]?.trim() === author,
+      );
+    const reason = sameAuthor
+      ? "DUPLICATE_AUTHOR"
+      : recent.some((x) => similar(x.description, input.description))
+        ? "DUPLICATE"
+        : filter(input, s);
     const lead = await tx.lead.create({
       data: {
         ...input,
@@ -152,10 +162,7 @@ export function midnight() {
   d.setHours(0, 0, 0, 0);
   return d;
 }
-export async function tick(
-  db: PrismaClient,
-  openBrowser?: (pageId: string) => Promise<BrowserContext>,
-) {
+export async function tick(db: PrismaClient, openBrowser?: BrowserFactory) {
   const s = await settings(db);
   if (s.paused) return;
   const task = await db.task.findFirst({
@@ -171,25 +178,29 @@ export async function tick(
   });
   if (!claimed.count) return;
   let result: string;
+  let session: string | undefined;
+  let screenshot: Buffer | undefined;
+  async function withinLimit(daily: number, accountDaily: number) {
+    const sent = { status: "SENT", updatedAt: { gte: midnight() } };
+    return (
+      (await db.task.count({ where: sent })) < daily &&
+      (await db.task.count({ where: { ...sent, accountId } })) < accountDaily
+    );
+  }
   try {
     const current = await settings(db);
     if (current.paused) {
       await db.task.update({ where: { id }, data: { status: "QUEUED" } });
       return;
     }
-    const sent = { status: "SENT", updatedAt: { gte: midnight() } };
+
     if (lead.dry || current.dry) result = "SIMULATED";
     else if (
       account &&
       !(await db.account.findFirst({ where: { id: account.id, active: true } }))
     )
       result = "ACCOUNT_PAUSED";
-    else if (
-      account &&
-      ((await db.task.count({ where: sent })) >= current.daily ||
-        (await db.task.count({ where: { ...sent, accountId } })) >=
-          account.daily)
-    )
+    else if (account && !(await withinLimit(current.daily, account.daily)))
       result = "LIMIT";
     else if (
       lead.recipient &&
@@ -211,37 +222,34 @@ export async function tick(
       groupPage(lead.groupKey) === account.pageId &&
       openBrowser
     ) {
-      const ctx = await openBrowser(account.pageId).catch(() => null);
-      if (!ctx) result = "BROWSER_UNAVAILABLE";
-      else
-        try {
-          const page = await ctx.newPage();
-          const url = lead.url.replace(
+      const outcome = await runComment(
+        openBrowser,
+        account.pageId,
+        {
+          url: lead.url.replace(
             "https://facebook.com/",
             "https://www.facebook.com/",
+          ),
+          name: account.name,
+          text: task.text,
+        },
+        async () => {
+          const active = await db.account.findFirst({
+            where: { id: account.id, active: true, name: account.name },
+          });
+          const rule = await settings(db);
+          return (
+            !!active &&
+            !rule.paused &&
+            !rule.dry &&
+            groupPage(lead.groupKey) === active.pageId &&
+            (await withinLimit(rule.daily, active.daily))
           );
-          result = await publish(
-            page,
-            { url, text: task.text, name: account.name },
-            async () => {
-              const rule = await settings(db);
-              const active = await db.account.findFirst({
-                where: { id: account.id, active: true, name: account.name },
-              });
-              return (
-                !!active &&
-                !rule.paused &&
-                !rule.dry &&
-                groupPage(lead.groupKey) === active.pageId &&
-                (await db.task.count({ where: sent })) < rule.daily &&
-                (await db.task.count({ where: { ...sent, accountId } })) <
-                  active.daily
-              );
-            },
-          );
-        } finally {
-          await ctx.close().catch(() => {});
-        }
+        },
+      );
+      result = outcome.result;
+      session = outcome.health;
+      screenshot = outcome.screenshot;
     } else result = await deliver(task);
   } catch {
     result = "UNKNOWN_DELIVERY";
@@ -250,8 +258,9 @@ export async function tick(
     await db.task.update({ where: { id }, data: { status: "QUEUED" } });
     return;
   }
+  const health = session ?? result;
   const expired = ["SESSION_EXPIRED", "TOKEN_MISSING", "CHECKPOINT"].includes(
-    result,
+    health,
   );
   const status = ["SIMULATED", "SENT", "MANUAL"].includes(result)
     ? result
@@ -261,6 +270,7 @@ export async function tick(
           "DM_BLOCKED",
           "DUPLICATE_DM",
           "DUPLICATE_COMMENT",
+          "NOT_A_MEMBER",
         ].includes(result)
       ? "SKIPPED"
       : "FAILED";
@@ -270,24 +280,36 @@ export async function tick(
       await tx.account.update({
         where: { id: accountId },
         data: {
-          health: expired ? result : "OK",
+          health: expired ? health : "OK",
           ...(expired ? { active: false } : {}),
         },
       });
-    await log(
-      tx,
-      task.kind + " · " + result,
-      leadId,
-      accountId,
-      status === "FAILED" ? "ERROR" : "INFO",
-    );
+    await tx.log.create({
+      data: {
+        event: [
+          task.kind,
+          result,
+          ...(session && session !== result ? [session] : []),
+        ].join(" · "),
+        leadId,
+        accountId,
+        level: status === "FAILED" || expired ? "ERROR" : "INFO",
+        ...(screenshot
+          ? { evidence: { create: { image: new Uint8Array(screenshot) } } }
+          : {}),
+      },
+    });
     await reconcile(tx, leadId);
   });
   if (expired && process.env.DISCORD_ALERT_WEBHOOK_URL)
     await fetch(process.env.DISCORD_ALERT_WEBHOOK_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: "Konto #" + accountId + " · " + result }),
+      body: JSON.stringify({ content: "Konto #" + accountId + " · " + health }),
       signal: AbortSignal.timeout(5000),
-    }).catch(() => log(db, "ALERT_FAILED", leadId, accountId, "ERROR"));
+    })
+      .then((r) => {
+        if (!r.ok) throw Error();
+      })
+      .catch(() => log(db, "ALERT_FAILED", leadId, accountId, "ERROR"));
 }

@@ -1,3 +1,4 @@
+import { applyImport, proxyFor } from "./session";
 import { chromium } from "patchright";
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
@@ -12,11 +13,23 @@ export async function openProfile(pageId: string, login = false) {
     resolve("data/facebook", pageId),
     {
       ...(executablePath ? { executablePath } : { channel: "chrome" }),
+      proxy: await proxyFor(pageId),
       viewport: null,
       headless: !login && process.env.FB_HEADLESS === "true",
       acceptDownloads: false,
     },
   );
   context.setDefaultTimeout(10000);
-  return context;
+  try {
+    await applyImport(pageId, async (list) => {
+      await context.clearCookies({ domain: /^\.?(www\.)?facebook\.com$/ });
+      await context.addCookies(list);
+    });
+    return context;
+  } catch {
+    await context.close();
+    throw Error(
+      "Nie udało się zastosować sesji. Sprawdź daty ważności i ponów import.",
+    );
+  }
 }

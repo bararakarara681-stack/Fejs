@@ -1,3 +1,4 @@
+import { configureSession } from "../../../lib/session";
 import { db } from "../../../lib/db";
 import { state } from "../../../lib/state";
 import { parse } from "../../../lib/core";
@@ -76,6 +77,20 @@ export async function GET(req: Request) {
     return Response.json(await state(), {
       headers: { "Cache-Control": "no-store" },
     });
+  if (/^screenshots\/\d+$/.test(route)) {
+    const evidence = await db.evidence.findUnique({
+      where: { logId: Number(route.split("/")[1]) },
+    });
+    if (!evidence) return error("Brak zrzutu", 404);
+    return new Response(new Uint8Array(evidence.image), {
+      headers: {
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin",
+      },
+    });
+  }
   if (/^media\/\d+$/.test(route)) {
     const media = await db.media.findUnique({
       where: { id: Number(route.split("/")[1]) },
@@ -126,6 +141,11 @@ export async function POST(req: Request) {
       await writeFile("data/media/" + file, buffer);
       await db.media.create({ data: { category, file } });
     } else {
+      if (
+        route === "accounts/session" &&
+        Number(req.headers.get("content-length") || Infinity) > 524288
+      )
+        return error("Maksymalny rozmiar importu to 512 KB");
       const body = await req.json();
       switch (route) {
         case "leads": {
@@ -155,6 +175,35 @@ export async function POST(req: Request) {
             create: data,
             update: data,
           });
+          break;
+        }
+        case "accounts/session": {
+          const { id: accountId, ...input } = z
+            .object({
+              id,
+              cookies: z.array(z.unknown()).nullable().optional(),
+              proxy: z.string().nullable().optional(),
+            })
+            .strict()
+            .parse(body);
+          const profile = await db.account.findUniqueOrThrow({
+            where: { id: accountId },
+          });
+          if (
+            profile.active ||
+            (await db.task.count({ where: { accountId, status: "RUNNING" } }))
+          )
+            return error(
+              "Wstrzymaj konto i poczekaj na zakończenie trwających zadań.",
+            );
+          try {
+            await configureSession(profile.pageId, input);
+          } catch {
+            return error(
+              "Sprawdź JSON sesji, domenę Facebooka i nazwę zmiennej proxy.",
+            );
+          }
+          await log(db, "SESSION_CONFIGURED", undefined, accountId);
           break;
         }
         case "accounts/toggle": {

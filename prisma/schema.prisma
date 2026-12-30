@@ -71,10 +71,16 @@ model Media {
  file String @unique
 }
 model Log {
+ evidence Evidence?
  id Int @id @default(autoincrement())
  createdAt DateTime @default(now())
  leadId Int?
  accountId Int?
  event String
  level String @default("INFO")
+}
+model Evidence {
+ logId Int @id
+ log Log @relation(fields:[logId],references:[id],onDelete:Cascade)
+ image Bytes
 }

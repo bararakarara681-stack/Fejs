@@ -1,4 +1,5 @@
-import { groupIds } from "./facebook";
+import { groupIds, configuredPage } from "./facebook";
+import { sessionStatus } from "./session";
 import { db } from "./db";
 import { settings, midnight } from "./queue";
 import { readFile } from "node:fs/promises";
@@ -24,7 +25,11 @@ export async function state() {
         },
       }),
       db.media.findMany({ orderBy: { id: "desc" } }),
-      db.log.findMany({ take: 300, orderBy: { id: "desc" } }),
+      db.log.findMany({
+        include: { evidence: { select: { logId: true } } },
+        take: 300,
+        orderBy: { id: "desc" },
+      }),
       db.task.findMany({
         where: { status: { in: ["QUEUED", "RUNNING", "MANUAL"] } },
         orderBy: { due: "asc" },
@@ -44,10 +49,15 @@ export async function state() {
       })),
     );
   return {
-    facebook: { groups: groupIds(), pageId: process.env.FB_PAGE_ID || null },
+    facebook: { groups: groupIds(), pageId: configuredPage() },
     settings: config,
     leads,
-    accounts,
+    accounts: await Promise.all(
+      accounts.map(async (account) => ({
+        ...account,
+        session: await sessionStatus(account.pageId),
+      })),
+    ),
     media,
     logs,
     queue,

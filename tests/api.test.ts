@@ -66,3 +66,23 @@ it("rejects foreign hosts and cross-origin access", async () => {
     ).status,
   ).toBe(403);
 });
+it("serves local screenshots without embedding images in the public state", async () => {
+  const entry = await db.log.create({
+    data: {
+      event: "COMMENT",
+      evidence: { create: { image: new Uint8Array([255, 216, 255, 217]) } },
+    },
+  });
+  const image = await GET(
+    new Request("http://localhost/api/screenshots/" + entry.id),
+  );
+  expect(image.headers.get("content-type")).toBe("image/jpeg");
+  expect(image.headers.get("cache-control")).toContain("no-store");
+  expect((await image.arrayBuffer()).byteLength).toBe(4);
+  const s = await (await GET(new Request("http://localhost/api/state"))).json();
+  expect(s.logs[0].evidence).toEqual({ logId: entry.id });
+  expect(
+    (await GET(new Request("http://other.example/api/screenshots/" + entry.id)))
+      .status,
+  ).toBe(403);
+});

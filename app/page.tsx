@@ -178,6 +178,23 @@ export default function Home() {
       return;
     post("settings", { [key]: !s[key] });
   };
+  async function session(e: FormEvent<HTMLFormElement>, id: number) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const field = String(fd.get("cookies") || "").trim();
+    const proxy = String(fd.get("proxy") || "").trim();
+    let cookies;
+    if (field)
+      try {
+        cookies = JSON.parse(field);
+      } catch {
+        notify("Oczekiwano tablicy cookies w formacie JSON.");
+        return;
+      }
+    if (await post("accounts/session", { id, cookies, proxy: proxy || null }))
+      form.reset();
+  }
   async function submit(e: FormEvent<HTMLFormElement>, route: string) {
     e.preventDefault();
     const form = e.currentTarget,
@@ -318,6 +335,20 @@ export default function Home() {
               {offline ? "Utracono połączenie z panelem" : "Kolejka wstrzymana"}
             </p>
           )}
+          {accounts
+            .filter(
+              (a) =>
+                !a.active &&
+                ["CHECKPOINT", "TOKEN_MISSING", "SESSION_EXPIRED"].includes(
+                  a.health,
+                ),
+            )
+            .map((a) => (
+              <p key={a.id} className="warning" role="alert">
+                Wstrzymano konto {a.name} · {a.health}. Sprawdź dostęp w
+                zakładce Konta.
+              </p>
+            ))}
           <div className="heading">
             <div>
               <h1>{tabs[tab]}</h1>
@@ -520,7 +551,16 @@ export default function Home() {
                       .filter((x) => x.leadId === l.id)
                       .map((x) => (
                         <small key={x.id}>
-                          {date(x.createdAt)} · {x.event}
+                          {date(x.createdAt)} · {x.event}{" "}
+                          {x.evidence && (
+                            <a
+                              target="_blank"
+                              rel="noreferrer"
+                              href={"/api/screenshots/" + x.id}
+                            >
+                              Zrzut ↗
+                            </a>
+                          )}
                         </small>
                       ))}
                   </div>
@@ -595,21 +635,85 @@ export default function Home() {
                 </button>
               </form>
               {accounts.map((a) => (
-                <div className="panel entry" key={a.id}>
-                  <div className="grow">
-                    {a.name} · {a.pageId}
-                    <small>
-                      {a.tokenName} · {a.health} · {a._count.tasks}/{a.daily}
-                    </small>
+                <article className="panel" key={a.id}>
+                  <div className="entry">
+                    <div className="grow">
+                      {a.name} · {a.pageId}
+                      <small>
+                        {a.tokenName} · {a.health} · {a._count.tasks}/{a.daily}
+                      </small>
+                      <small>
+                        Proxy · {a.session.proxy || "wyłączone"}{" "}
+                        {a.session.pending
+                          ? " · Import oczekuje na otwarcie profilu"
+                          : ""}
+                      </small>
+                    </div>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        post("accounts/toggle", { id: a.id, active: !a.active })
+                      }
+                    >
+                      {a.active ? "Wstrzymaj" : "Wznów"}
+                    </button>
                   </div>
-                  <button
-                    onClick={() =>
-                      post("accounts/toggle", { id: a.id, active: !a.active })
-                    }
-                  >
-                    {a.active ? "Wstrzymaj" : "Wznów"}
-                  </button>
-                </div>
+                  {a.pageId === data.facebook.pageId && (
+                    <details className="pad">
+                      <summary>Sesja firmowa i proxy</summary>
+                      {a.active ? (
+                        <p>Przed zmianą sesji wstrzymaj konto.</p>
+                      ) : (
+                        <form
+                          onSubmit={(e) => session(e, a.id)}
+                          autoComplete="off"
+                        >
+                          <p>
+                            Używaj tylko własnej sesji firmowej. Import zastąpi
+                            cookies Facebooka przy następnym otwarciu profilu.
+                            Po zapisie wznów konto.
+                          </p>
+                          <label>
+                            Cookies Facebooka · JSON
+                            <textarea
+                              name="cookies"
+                              spellCheck={false}
+                              autoComplete="off"
+                              placeholder="Opcjonalna tablica JSON"
+                              maxLength={500000}
+                            />
+                          </label>
+                          <label>
+                            Zmienna proxy z .env
+                            <input
+                              name="proxy"
+                              defaultValue={a.session.proxy || ""}
+                              placeholder="FB_PROXY_OFFICE"
+                              pattern="FB_PROXY_[A-Z0-9_]+"
+                            />
+                          </label>
+                          <button type="submit" disabled={busy}>
+                            Zapisz ustawienia sesji
+                          </button>
+                          {a.session.pending && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                post("accounts/session", {
+                                  id: a.id,
+                                  cookies: null,
+                                })
+                              }
+                            >
+                              Usuń oczekujący import
+                            </button>
+                          )}
+                        </form>
+                      )}
+                    </details>
+                  )}
+                </article>
               ))}
             </>
           )}
@@ -721,7 +825,16 @@ export default function Home() {
                   <div className="entry" key={l.id}>
                     <span>{date(l.createdAt)}</span>
                     <div className="grow">
-                      {l.event}
+                      {l.event}{" "}
+                      {l.evidence && (
+                        <a
+                          target="_blank"
+                          rel="noreferrer"
+                          href={"/api/screenshots/" + l.id}
+                        >
+                          Zrzut ↗
+                        </a>
+                      )}
                       <small>
                         {l.leadId && "Lead #" + l.leadId}{" "}
                         {l.accountId && "Konto #" + l.accountId}

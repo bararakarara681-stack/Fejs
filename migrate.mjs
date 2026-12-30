@@ -13,5 +13,9 @@ if (db.prepare("PRAGMA user_version").get().user_version === 0) {
   db.exec(readFileSync("prisma/migrations/001_initial/migration.sql", "utf8"));
   db.exec("PRAGMA user_version=1");
 }
+if (db.prepare("PRAGMA user_version").get().user_version === 1) {
+  db.exec(readFileSync("prisma/migrations/002_evidence/migration.sql", "utf8"));
+  db.exec("PRAGMA user_version=2");
+}
 db.exec("COMMIT");
 db.close();

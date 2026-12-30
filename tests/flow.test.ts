@@ -96,3 +96,18 @@ setTimeout(()=>db.exec("COMMIT"),300)
   await once(child.stdout, "data");
   await db.log.create({ data: { event: "AFTER_LOCK" } });
 });
+it("recognizes the same verified author in a group even when post text changes", async () => {
+  const author = { name: "ID autora", value: "5678" };
+  const first = parse(url + "77", {
+    description: "Szafa przesuwna",
+    fields: [author],
+  });
+  const second = parse(url + "78", {
+    description: "Meble do holu",
+    fields: [author],
+  });
+  await ingest(db, first, "Discord", true);
+  expect((await ingest(db, second, "Discord", true)).reason).toBe(
+    "DUPLICATE_AUTHOR",
+  );
+});

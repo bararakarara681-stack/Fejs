@@ -23,6 +23,7 @@ beforeEach(async () => {
         `<script>
 if(localStorage.getItem('saved')&&document.querySelector('main')){
 const saved=document.createElement('article')
+saved.setAttribute("aria-label","Comment by Proportio Studio")
 saved.textContent=localStorage.getItem('saved')
 document.querySelector('main').append(saved)
 }
@@ -31,6 +32,7 @@ if(e.key!=='Enter')return
 e.preventDefault()
 const comment=document.createElement('article')
 comment.setAttribute('role','article')
+comment.setAttribute('aria-label','Komentarz użytkownika Proportio Studio')
 comment.textContent=e.target.textContent
 localStorage.setItem('saved',comment.textContent)
 e.target.textContent=''
@@ -50,7 +52,12 @@ it("posts exactly one comment on the specified group permalink", async () => {
   expect(await page.getByRole("article").allTextContents()).toEqual([text]);
 });
 it("avoids a second publication when the reply is already visible", async () => {
-  content += '<article role="article">' + text + "</article>";
+  content = content.replace(
+    "</main>",
+    '<article role="article" aria-label="Comment by Proportio Studio">' +
+      text +
+      "</article></main>",
+  );
   const page = await ctx.newPage();
   expect(await publish(page, { url, text, name }, async () => true)).toBe(
     "DUPLICATE_COMMENT",
@@ -102,6 +109,7 @@ it("routes only configured groups and pauses the account at a checkpoint", async
     content = '<iframe src="about:blank#captcha"></iframe>';
     await tick(db, browser);
     expect(browser).toHaveBeenCalledOnce();
+    expect(await db.evidence.count()).toBe(1);
     expect(
       (
         await db.task.findFirstOrThrow({
@@ -141,4 +149,39 @@ it("refuses to type as a different profile", async () => {
     "MANUAL",
   );
   expect(await page.getByRole("textbox").textContent()).toBe("");
+});
+it("skips a private group when Facebook offers to join", async () => {
+  content = "<main><button>Dołącz do grupy</button></main>";
+  expect(
+    await publish(await ctx.newPage(), { url, text, name }, async () => true),
+  ).toBe("NOT_A_MEMBER");
+});
+it("preserves unknown delivery and exposes a session failure after submitting", async () => {
+  const { runComment } = await import("../lib/comment-runner");
+  ctx.once("page", (p) => {
+    p.once("domcontentloaded", () => {
+      content = '<input type="password">';
+    });
+  });
+  const state = await runComment(
+    async () => ctx,
+    "88",
+    { url, text, name },
+    async () => true,
+  );
+  expect(state).toMatchObject({
+    result: "UNKNOWN_DELIVERY",
+    health: "SESSION_EXPIRED",
+  });
+  expect(state.screenshot?.length).toBeGreaterThan(100);
+});
+it("does not attribute identical text from another author to the company", async () => {
+  content = content.replace(
+    "</main>",
+    '<article aria-label="Comment by Adam">' + text + "</article></main>",
+  );
+  const page = await ctx.newPage();
+  expect(await publish(page, { url, text, name }, async () => true)).toBe(
+    "SENT",
+  );
 });
