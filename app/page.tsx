@@ -37,6 +37,7 @@ const icons = [
 ];
 const categories = ["szafy", "kuchnie", "lazienka", "garderoba", "inne"];
 const labels: Record<string, string> = {
+  REVIEW: "Do oceny",
   QUEUED: "W kolejce",
   SIMULATED: "Symulacja",
   SENT: "Wysłano",
@@ -91,6 +92,7 @@ export default function Home() {
     [note, notify] = useState(""),
     [busy, wait] = useState(false),
     [offline, fail] = useState(false);
+  const [reviewOnly, showReviews] = useState(false);
   const [focus, select] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   async function load() {
@@ -164,6 +166,7 @@ export default function Home() {
   } = data;
   const navigate = (i: number) => {
     search("");
+    showReviews(false);
     select(0);
     go(i);
   };
@@ -227,9 +230,20 @@ export default function Home() {
   }
   const match = (v: unknown) =>
     JSON.stringify(v).toLowerCase().includes(query.toLowerCase());
-  const filtered = leads
+  const pending = leads.filter((l) => l.status === "REVIEW");
+  const actor = accounts.find(
+    (a) => a.pageId === data.facebook.pageId && a.active,
+  );
+  const filtered = (reviewOnly ? pending : leads)
     .filter(match)
-    .sort((a, b) => Number(b.id === focus) - Number(a.id === focus));
+    .sort(
+      (a, b) =>
+        Number(b.id === focus) - Number(a.id === focus) ||
+        (reviewOnly
+          ? Number(!!(b.fields as Record<string, string>)?.Priorytet) -
+            Number(!!(a.fields as Record<string, string>)?.Priorytet)
+          : 0),
+    );
   const cancel = (id: number) => (
     <button
       title="Anuluj zadanie"
@@ -339,9 +353,12 @@ export default function Home() {
             .filter(
               (a) =>
                 !a.active &&
-                ["CHECKPOINT", "TOKEN_MISSING", "SESSION_EXPIRED"].includes(
-                  a.health,
-                ),
+                [
+                  "CHECKPOINT",
+                  "TOKEN_MISSING",
+                  "SESSION_EXPIRED",
+                  "HTTP_429",
+                ].includes(a.health),
             )
             .map((a) => (
               <p key={a.id} className="warning" role="alert">
@@ -366,6 +383,22 @@ export default function Home() {
               Dodaj lead
             </button>
           </div>
+          {(tab === 0 || tab === 1) && (pending.length > 0 || reviewOnly) && (
+            <div className="row wrap panel pad">
+              <strong>Zapytania z grup</strong>
+              <button
+                onClick={() => {
+                  navigate(1);
+                  showReviews(true);
+                }}
+              >
+                Do oceny ({pending.length})
+              </button>
+              {reviewOnly && (
+                <button onClick={() => navigate(1)}>Wszystkie leady</button>
+              )}
+            </div>
+          )}
           {tab === 0 && (
             <>
               <div className="stats">
@@ -486,6 +519,13 @@ export default function Home() {
                       #{l.id} · {l.title}
                       <small>
                         {date(l.createdAt)} · {l.source} · {l.category}{" "}
+                        {l.status === "REVIEW" && (
+                          <>
+                            · {l.groupKey}{" "}
+                            {(l.fields as Record<string, string>)?.Priorytet &&
+                              "· Priorytet"}
+                          </>
+                        )}
                         {l.dry ? "· Symulacja" : ""}
                       </small>
                     </div>
@@ -503,6 +543,81 @@ export default function Home() {
                         {k} · {String(v)}
                       </p>
                     ))}
+                    {l.status === "REVIEW" && (
+                      <form
+                        className="draft"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const decision = (
+                            event.nativeEvent as SubmitEvent
+                          ).submitter?.getAttribute("value");
+                          if (!decision) return;
+                          const text = String(
+                            new FormData(event.currentTarget).get("text"),
+                          ).trim();
+                          if (!text) return notify("Wpisz treść komentarza");
+                          if (
+                            decision === "publish" &&
+                            !confirm(
+                              "Przekazać komentarz do publikacji jako " +
+                                actor?.name +
+                                " pod postem #" +
+                                l.id +
+                                "?",
+                            )
+                          )
+                            return;
+                          post("leads/review", { id: l.id, decision, text });
+                        }}
+                      >
+                        <label>
+                          Treść komentarza
+                          <textarea
+                            required
+                            maxLength={900}
+                            name="text"
+                            placeholder="Otwórz post i sprawdź, czy zapytanie jest aktualne."
+                          />
+                        </label>
+                        <div className="row wrap">
+                          <button type="submit" value="manual" disabled={busy}>
+                            Do obsługi ręcznej
+                          </button>
+                          {actor &&
+                            !s.dry &&
+                            !s.paused &&
+                            !l.dry &&
+                            data.facebook.groups.includes(
+                              l.groupKey.slice(7),
+                            ) && (
+                              <button
+                                className="primary"
+                                type="submit"
+                                value="publish"
+                                disabled={busy}
+                              >
+                                Zatwierdź publikację
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              post("leads/review", {
+                                id: l.id,
+                                decision: "reject",
+                              })
+                            }
+                          >
+                            Odrzuć
+                          </button>
+                        </div>
+                        <small>
+                          Obsługa ręczna zapisuje komentarz do skopiowania. Nie
+                          wyślemy wiadomości prywatnej.
+                        </small>
+                      </form>
+                    )}
                     {l.tasks.map((t) => (
                       <div key={t.id} className="draft">
                         <div className="row wrap">
@@ -572,6 +687,18 @@ export default function Home() {
             <>
               <article className="panel pad">
                 <h2>Facebook · Patchright</h2>
+                <p>
+                  Odczyt grup ·{" "}
+                  {data.facebook.discovery.join(", ") ||
+                    "wyłączony (FB_DISCOVERY_GROUP_IDS)"}
+                </p>
+                {data.facebook.discovery.length > 0 && (
+                  <small>
+                    {s.paused || s.dry || !actor || !online
+                      ? "Odczyt nieaktywny. Wymaga workera, aktywnej strony i trybu wysyłki bez pauzy."
+                      : "Jedna grupa co 15 minut. Dopasowania znajdziesz w Leadach do oceny. Wyniki odczytu są w Logach."}
+                  </small>
+                )}
                 {data.facebook.pageId && data.facebook.groups.length ? (
                   <>
                     <p>

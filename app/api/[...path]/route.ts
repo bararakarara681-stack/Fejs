@@ -2,7 +2,7 @@ import { configureSession } from "../../../lib/session";
 import { db } from "../../../lib/db";
 import { state } from "../../../lib/state";
 import { parse } from "../../../lib/core";
-import { cancel, ingest, settings, log } from "../../../lib/queue";
+import { cancel, ingest, settings, log, reviewLead } from "../../../lib/queue";
 import { mkdir, writeFile, readFile, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
@@ -160,6 +160,22 @@ export async function POST(req: Request) {
             data.contact,
           );
           return Response.json({ id: result.id, status: result.status });
+        }
+        case "leads/review": {
+          const data = z
+            .union([
+              z.object({ id, decision: z.literal("reject") }).strict(),
+              z
+                .object({
+                  id,
+                  decision: z.enum(["manual", "publish"]),
+                  text: z.string().trim().min(1).max(900),
+                })
+                .strict(),
+            ])
+            .parse(body);
+          const lead = await reviewLead(db, data.id, data);
+          return Response.json({ id: lead.id, status: lead.status });
         }
         case "settings": {
           await settings(db);

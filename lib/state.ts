@@ -1,4 +1,4 @@
-import { groupIds, configuredPage } from "./facebook";
+import { groupIds, configuredPage, discoveryGroups } from "./facebook";
 import { sessionStatus } from "./session";
 import { db } from "./db";
 import { settings, midnight } from "./queue";
@@ -40,16 +40,26 @@ export async function state() {
       db.log.count({ where: { createdAt: today, level: "ERROR" } }),
     ]);
   const missing = queue.filter((t) => !leads.some((l) => l.id === t.leadId));
-  if (missing.length)
+  if (missing.length || leads.length === 150)
     leads.push(
       ...(await db.lead.findMany({
-        where: { id: { in: missing.map((t) => t.leadId) } },
+        where: {
+          OR: [
+            { id: { in: missing.map((t) => t.leadId) } },
+            { status: "REVIEW", id: { lt: leads.at(-1)?.id ?? 0 } },
+          ],
+        },
+        orderBy: { id: "desc" },
         include: { tasks: { orderBy: { id: "asc" } } },
         omit: { recipient: true, inboundAt: true },
       })),
     );
   return {
-    facebook: { groups: groupIds(), pageId: configuredPage() },
+    facebook: {
+      groups: groupIds(),
+      discovery: discoveryGroups(),
+      pageId: configuredPage(),
+    },
     settings: config,
     leads,
     accounts: await Promise.all(

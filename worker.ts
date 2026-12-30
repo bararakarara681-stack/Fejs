@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { scanNext } from "./lib/discovery";
 import { openProfile } from "./lib/browser";
 import { Client, GatewayIntentBits as Intent } from "discord.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -51,6 +52,7 @@ async function run() {
     ).catch(() => console.error("Worker heartbeat failed"));
   await heartbeat();
   const timer = setInterval(heartbeat, 5000);
+  let nextCheck = 0;
   while (!stop) {
     try {
       await db.lead.updateMany({
@@ -61,6 +63,10 @@ async function run() {
         data: { status: "FAILED", reason: "INTERRUPTED" },
       });
       await tick(db, openProfile);
+      if (!stop && Date.now() >= nextCheck) {
+        nextCheck = Date.now() + 60000;
+        await scanNext(db, openProfile);
+      }
     } catch (e) {
       console.error(
         "Worker cycle failed",

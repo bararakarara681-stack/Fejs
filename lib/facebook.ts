@@ -115,3 +115,15 @@ export function configuredPage() {
   const id = process.env.FB_PAGE_ID;
   return id && /^\d{1,30}$/.test(id) ? id : null;
 }
+
+// Reading a feed and publishing a comment are independent permissions.
+export function discoveryGroups() {
+  return [
+    ...new Set(
+      (process.env.FB_DISCOVERY_GROUP_IDS || "")
+        .split(",")
+        .map((g) => g.trim().toLowerCase())
+        .filter((g) => /^[\w-]+(?:\.[\w-]+)*$/.test(g)),
+    ),
+  ];
+}

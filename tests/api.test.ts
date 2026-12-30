@@ -86,3 +86,108 @@ it("serves local screenshots without embedding images in the public state", asyn
       .status,
   ).toBe(403);
 });
+
+it("requires explicit approval for one reviewed comment, without a DM or implicit publication", async () => {
+  const { ingest } = await import("../lib/queue");
+  const { parse } = await import("../lib/core");
+  const review = (id: number, decision: string, text?: string) =>
+    POST(
+      new Request("http://localhost/api/leads/review", {
+        method: "POST",
+        headers: {
+          host: "localhost",
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ id, decision, text }),
+      }),
+    );
+  vi.stubEnv("FB_PAGE_ID", "88");
+  vi.stubEnv("FB_GROUP_IDS", "123");
+  try {
+    await db.settings.update({ where: { id: 1 }, data: { dry: false } });
+    const profile = await db.account.create({
+      data: { pageId: "88", name: "Firma", tokenName: "META_TOKEN_GROUP" },
+    });
+    const post = parse("https://facebook.com/groups/123/posts/998", {
+      description: "Zlecę wykonanie szafy",
+    });
+    const lead = await ingest(db, post, "Facebook");
+    expect((await ingest(db, post, "Discord")).status).toBe("REVIEW");
+    expect((await review(lead.id, "publish", " ")).status).toBe(400);
+    const text = "Czy ma Pan już projekt szafy?";
+    expect((await review(lead.id, "publish", text)).ok).toBe(true);
+    expect((await review(lead.id, "reject")).ok).toBe(false);
+    expect(
+      await db.task.findMany({ where: { leadId: lead.id } }),
+    ).toMatchObject([
+      { kind: "COMMENT", text, accountId: profile.id, status: "QUEUED" },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("keeps older pending reviews accessible and separates reading from publishing", async () => {
+  const { ingest } = await import("../lib/queue");
+  const { parse } = await import("../lib/core");
+  vi.stubEnv("FB_DISCOVERY_GROUP_IDS", "456");
+  vi.stubEnv("FB_GROUP_IDS", "");
+  const review = (id: number, decision: string) =>
+    POST(
+      new Request("http://localhost/api/leads/review", {
+        method: "POST",
+        headers: {
+          host: "localhost",
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          id,
+          decision,
+          ...(decision === "reject" ? {} : { text: "Propozycja" }),
+        }),
+      }),
+    );
+  try {
+    const post = parse("https://facebook.com/groups/456/posts/1", {
+      description: "Potrzebuję kuchni",
+    });
+    const lead = await ingest(db, post, "Facebook");
+    await db.lead.createMany({
+      data: Array.from({ length: 151 }, (_, i) => ({
+        ...post,
+        url: "https://facebook.com/groups/456/permalink/" + (100 + i) + "/",
+        status: "SKIPPED",
+        source: "Panel",
+        dry: true,
+      })),
+    });
+    const state = await (
+      await GET(new Request("http://localhost/api/state"))
+    ).json();
+    expect(state.facebook.discovery).toEqual(["456"]);
+    expect(state.leads.some((l: { id: number }) => l.id === lead.id)).toBe(
+      true,
+    );
+    expect((await review(lead.id, "publish")).ok).toBe(false);
+    expect((await review(lead.id, "manual")).ok).toBe(true);
+    expect(
+      await db.task.findMany({ where: { leadId: lead.id } }),
+    ).toMatchObject([{ status: "MANUAL", accountId: null }]);
+    const other = await ingest(
+      db,
+      parse("https://facebook.com/groups/456/posts/2", {
+        description: "Zlecę szafę na wymiar",
+      }),
+      "Facebook",
+    );
+    expect((await review(other.id, "reject")).ok).toBe(true);
+    expect((await ingest(db, parse(other.url), "Facebook")).status).toBe(
+      "SKIPPED",
+    );
+    expect(await db.task.count({ where: { leadId: other.id } })).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

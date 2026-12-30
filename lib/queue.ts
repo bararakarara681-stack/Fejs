@@ -34,13 +34,14 @@ export async function ingest(
   simulate = false,
   contact?: Contact,
 ) {
+  const review = source === "Facebook";
   const s = await settings(db);
   const reservation = await db.$transaction(async (tx) => {
     // Acquire the SQLite writer lock before checking similar recent messages.
     await tx.$executeRawUnsafe("UPDATE Settings SET id=id WHERE id=1");
     const old = await tx.lead.findUnique({ where: { url: input.url } });
     if (old) {
-      await log(tx, "DUPLICATE_URL", old.id);
+      if (!review) await log(tx, "DUPLICATE_URL", old.id);
       return { lead: old, skip: true };
     }
     const recent = await tx.lead.findMany({
@@ -71,15 +72,15 @@ export async function ingest(
         dry: s.dry || simulate,
         recipient: contact?.recipient,
         inboundAt: contact?.inboundAt,
-        status: reason ? "SKIPPED" : "GENERATING",
+        status: reason ? "SKIPPED" : review ? "REVIEW" : "GENERATING",
         reason,
       },
     });
-    await log(tx, reason || "RECEIVED", lead.id);
+    await log(tx, reason || (review ? "REVIEW" : "RECEIVED"), lead.id);
     return { lead, skip: !!reason };
   });
   const { lead } = reservation;
-  if (reservation.skip) return lead;
+  if (reservation.skip || review) return lead;
   try {
     const drafts = await generate(input, s.prompt, s.provider, s.model);
     const media = await db.media.findFirst({
@@ -301,7 +302,16 @@ export async function tick(db: PrismaClient, openBrowser?: BrowserFactory) {
     });
     await reconcile(tx, leadId);
   });
-  if (expired && process.env.DISCORD_ALERT_WEBHOOK_URL)
+  if (expired) await alertAccount(db, accountId, health, leadId);
+}
+
+export async function alertAccount(
+  db: DB,
+  accountId: number | null,
+  health: string,
+  leadId?: number,
+) {
+  if (process.env.DISCORD_ALERT_WEBHOOK_URL)
     await fetch(process.env.DISCORD_ALERT_WEBHOOK_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -312,4 +322,52 @@ export async function tick(db: PrismaClient, openBrowser?: BrowserFactory) {
         if (!r.ok) throw Error();
       })
       .catch(() => log(db, "ALERT_FAILED", leadId, accountId, "ERROR"));
+}
+
+type Decision =
+  { decision: "reject" } | { decision: "manual" | "publish"; text: string };
+export async function reviewLead(
+  db: PrismaClient,
+  id: number,
+  input: Decision,
+) {
+  return db.$transaction(async (tx) => {
+    const lead = await tx.lead.update({
+      where: { id, status: "REVIEW", source: "Facebook" },
+      data: {
+        status:
+          input.decision === "reject"
+            ? "SKIPPED"
+            : input.decision === "manual"
+              ? "MANUAL"
+              : "QUEUED",
+        reason: input.decision === "reject" ? "REJECTED" : null,
+      },
+    });
+    if (input.decision !== "reject") {
+      const publish = input.decision === "publish";
+      let accountId: number | undefined;
+      if (publish) {
+        const s = await settings(tx);
+        const pageId = groupPage(lead.groupKey);
+        if (lead.dry || s.dry || s.paused || !pageId)
+          throw Error("PUBLISH_DISABLED");
+        const account = await tx.account.findFirstOrThrow({
+          where: { pageId, active: true },
+        });
+        accountId = account.id;
+      }
+      await tx.task.create({
+        data: {
+          kind: "COMMENT",
+          leadId: id,
+          text: input.text,
+          accountId,
+          status: publish ? "QUEUED" : "MANUAL",
+        },
+      });
+    }
+    await log(tx, "REVIEW_" + input.decision.toUpperCase(), id);
+    return lead;
+  });
 }

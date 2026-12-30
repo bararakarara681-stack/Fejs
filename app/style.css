@@ -342,6 +342,7 @@ dialog {
 .warning {
   padding: 12px;
 }
+.REVIEW,
 .MANUAL,
 .QUEUED {
   background: #fff1d8;

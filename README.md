@@ -21,11 +21,37 @@ Panel nie ma logowania. Używaj wyłącznie na zaufanym komputerze lub w tunelu 
 
 ## Obsługa
 
-1. Dodaj link w formacie `https://facebook.com/groups/123/permalink/456/` lub `https://facebook.com/123/posts/456/`. Opis jest opcjonalny. Sam link daje szablon ogólny, aplikacja nie pobiera treści z Facebooka.
+1. Dodaj link w formacie `https://facebook.com/groups/123/permalink/456/` lub `https://facebook.com/123/posts/456/`. Opis jest opcjonalny. Sam link daje szablon ogólny, formularz nie pobiera treści z Facebooka. Opcjonalny monitoring działa oddzielnie.
 2. Filtry odległości i ceny uwzględniają wyłącznie znane wartości. Minimum porównuje dolną granicę wyceny klienta. Prefiks sprawdzany jest także dla wpisów ręcznych o tytule „Zapytanie o meble”. Ten sam URL zawsze wskazuje pierwotny rekord, również po symulacji lub błędzie. Jeśli embed Discorda zawiera numeryczne pole `ID autora`, powtórne zapytanie tego samego autora w tej samej grupie i oknie czasowym jest pomijane. Podobieństwo opisu w grupie od 85% w oknie domyślnie 24 h pomija powtórki.
-3. System planuje komentarz od razu i wiadomość po minucie. W galerii można dodać zdjęcia JPG, PNG i WebP do 8 MB. Najnowsza pasująca realizacja jest podglądem do ręcznego użycia. Zapisany tryb symulacji nigdy nie zmienia się we wpis produkcyjny. Globalna symulacja obejmuje także oczekujące zadania w momencie wykonania. Pauza zatrzymuje kolejne zadania. Nie wycofuje operacji już wysłanych ani nie blokuje przyjmowania leadów i generowania tekstów.
+3. Dla panelu i Discorda system planuje komentarz od razu i wiadomość po minucie. W galerii można dodać zdjęcia JPG, PNG i WebP do 8 MB. Najnowsza pasująca realizacja jest podglądem do ręcznego użycia. Zapisany tryb symulacji nigdy nie zmienia się we wpis produkcyjny. Globalna symulacja obejmuje także oczekujące zadania w momencie wykonania. Pauza zatrzymuje kolejne zadania. Nie wycofuje operacji już wysłanych ani nie blokuje przyjmowania leadów i generowania tekstów.
 4. Patchright publikuje komentarze w skonfigurowanych grupach. Dla pozostałych grup i nierozpoznanego edytora operator może skopiować komentarz, otworzyć post i oznaczyć zadanie jako wykonane. Firma odpowiada pod własną nazwą. Brak automatycznych rekomendacji z innych kont. Dziennik pokazuje 300 ostatnich zdarzeń, panel 150 ostatnich leadów oraz wszystkie z otwartymi zadaniami.
 5. Przy nieznanym wyniku wysyłki sprawdź stan w Meta przed ręczną interwencją. Worker nie ponawia wysyłki automatycznie. Po starcie oznacza przerwane wysyłki jako UNKNOWN_DELIVERY. Limity dzienne obejmują potwierdzone wysyłki przez API i przeglądarkę.
+
+## Pozyskiwanie zapytań z grup
+
+| Sposób pracy | Co trafia do Fejs | Kiedy wybrać | Ograniczenia |
+| --- | --- | --- | --- |
+| Ręczne dodanie | Adres i opcjonalny opis wybranego posta | Pojedyncze zapytania już sprawdzone przez człowieka | Operator sam przegląda grupy |
+| Alerty z Discorda | Link, opis i pola embedu, np. cena i odległość | Masz zaufane źródło dostarczające gotowe alerty | Zakres i jakość zależą od źródła. W trybie wysyłki link może uruchomić publikację |
+| Monitoring przez Patchright | Widoczny fragment zapytania i link, bez danych profilu autora | Masz zgodę na automatyczny odczyt i chcesz wyszukiwać intencje zakupu | Odczyt zależy od układu strony i kolejności postów. Każda nowa propozycja wymaga oceny |
+| Formularz zgłoszeniowy do własnej grupy | Odpowiedzi osób dołączających | Zbierasz świadome zgłoszenia zamiast wyszukiwać posty | Wymaga odrębnego procesu i uprawnień administratora. Fejs go nie obsługuje |
+
+W wersji `95a5e0e` Patchright obsługiwał publikację pod znanym adresem. Nowy odczyt zasila istniejący panel i korzysta z jego filtrów, deduplikacji oraz limitów. Tabela porównuje modele pracy. Nie jest audytem aktualnych ofert dostawców.
+
+### Konfiguracja odczytu
+
+1. **Domyślnie monitoring jest wyłączony.** Zanim go włączysz, upewnij się, że masz wymagane zezwolenia platformy i grupy na automatyczny odczyt oraz podstawę do przetwarzania danych. Samo członkostwo w grupie tego nie zapewnia. Bez nich korzystaj z uprawnionych zgłoszeń ręcznych.
+2. Przygotuj aktywną stronę, `FB_PAGE_ID` i profil zgodnie z sekcją o Patchright. W .env wpisz np. `FB_DISCOVERY_GROUP_IDS=123,meble.warszawa`. Odczyt i publikacja mają niezależne listy. Zostaw `FB_GROUP_IDS=` puste, jeśli chcesz tylko oceniać posty i kopiować komentarze. Uruchom ponownie panel i pojedynczy worker.
+3. Sprawdź **Konta** i kolejkę. Pauza, symulacja lub nieaktywne konto blokują rozpoczęcie odczytu. **Wyłączenie symulacji uruchamia też zwykłą wysyłkę dla innych źródeł.** Do testów bez Facebooka użyj `npm test`. Worker sprawdza harmonogram raz na minutę po obsłudze zadania. Otwiera najwyżej jedną grupę co 15 minut, kolejno według listy. Przy trzech grupach powrót do tej samej nastąpi najwcześniej po 45 minutach. Ostatni start jest zapisany w logach, również przy błędzie.
+4. W **Logach** szukaj `DISCOVERY`. Licznik pokazuje dopasowania przed deduplikacją względem bazy i filtrami panelu. `FEED_UNAVAILABLE` sygnalizuje brak jednoznacznych postów lub zmianę układu. `NOT_A_MEMBER` pomija grupę. Ekran logowania, checkpoint i HTTP 429 wstrzymują konto. Sprawdź przyczynę przed ręcznym wznowieniem.
+5. Otwórz **Leady → Do oceny**. Najpierw zobaczysz posty z sygnałami takimi jak „pilnie” lub „budżet”. Sprawdź aktualność i kontekst w oryginale. **Odrzuć** zachowuje decyzję dla danego adresu. **Do obsługi ręcznej** zapisuje wpisany komentarz do skopiowania. **Zatwierdź publikację** wymaga dodatkowego potwierdzenia, aktywnej strony i grupy na liście publikacji. Powstaje jedno zadanie komentarza z podanym tekstem. Ten proces nie wysyła DM i nie przekazuje treści do zewnętrznego AI.
+
+### Granice odczytu i danych
+
+- Odczyt obejmuje do 20 widocznych elementów załadowanego kanału, bez przewijania i rozwijania treści. Obsługiwane są numeryczne identyfikatory postów i jednoznaczne linki z tej samej grupy. Data w panelu to czas wykrycia. Starszy post może pojawić się na początku kanału.
+- Reguły w `lib/discovery.ts` wymagają tematu meblowego oraz frazy pytającej lub zlecającej. Wykluczają typowe reklamy i nieaktualne oferty. To heurystyka języka polskiego. Brak danych o odległości lub cenie nie powoduje odrzucenia. Filtr prefiksu dotyczy tytułu „Zapytanie o meble”.
+- Ten sam adres zachowuje pierwszy rekord niezależnie od źródła. Monitoring nie zmienia wcześniejszych zadań z Discorda ani formularza. Zgłoszenie już oczekujące na ocenę nie omija jej przez ponowne dodanie linku.
+- Zapisywany fragment ma do 5000 znaków. Typowe e-maile i polskie numery telefonu są maskowane. Inne dane osobowe mogą pozostać. Odczyt nie tworzy zrzutów. Baza zachowuje również odrzucone rekordy bez automatycznego terminu usunięcia. Ogranicz dostęp i ustal zasady retencji przed użyciem.
 
 ## Integracje opcjonalne
 

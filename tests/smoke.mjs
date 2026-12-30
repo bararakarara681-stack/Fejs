@@ -17,7 +17,7 @@ try {
   await click("Dodaj lead");
   await page
     .locator("[name=url]")
-    .fill("https://facebook.com/groups/123/permalink/" + Date.now() + "/");
+    .fill("https://facebook.com/groups/" + Date.now() + "/permalink/123/");
   await page
     .locator("textarea[name=description]")
     .fill("Duże szafy z zaobleniami do domu w Mrokowie");
@@ -44,6 +44,45 @@ try {
     );
   }
   await page.screenshot({ path: "/tmp/fejs-mobile.png" });
+  // Synthetic review only. Never send a publication request to the server.
+  const snapshot = await (
+    await page.request.get(new URL("/api/state", page.url()).href)
+  ).json();
+  const review = {
+    ...snapshot.leads[0],
+    source: "Facebook",
+    groupKey: "groups/123",
+    dry: false,
+    status: "REVIEW",
+    tasks: [],
+    id: 999,
+    fields: { Priorytet: "pilnie" },
+  };
+  snapshot.leads = [review];
+  snapshot.settings.dry = false;
+  snapshot.facebook = { groups: ["123"], discovery: ["123"], pageId: "88" };
+  snapshot.accounts = [{ pageId: "88", name: "Firma", active: true }];
+  await page.route("**/api/state", (r) => r.fulfill({ json: snapshot }));
+  await page.route("**/api/leads/review", (r) =>
+    r.fulfill({ json: { ok: true } }),
+  );
+  await page.reload();
+  await click("Do oceny (1)");
+  await page.locator("summary").filter({ hasText: "#999" }).click();
+  await page.getByLabel("Treść komentarza").fill("Czy mają Państwo wymiary?");
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  page.once("dialog", (dialog) => dialog.accept());
+  const pending = page.waitForRequest("**/api/leads/review");
+  await click("Zatwierdź publikację");
+  assert.deepEqual((await pending).postDataJSON(), {
+    id: 999,
+    decision: "publish",
+    text: "Czy mają Państwo wymiary?",
+  });
   console.log("Smoke passed");
 } finally {
   await browser.close();
