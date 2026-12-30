@@ -1,3 +1,4 @@
+import { groupIds } from "./facebook";
 import { db } from "./db";
 import { settings, midnight } from "./queue";
 import { readFile } from "node:fs/promises";
@@ -43,6 +44,7 @@ export async function state() {
       })),
     );
   return {
+    facebook: { groups: groupIds(), pageId: process.env.FB_PAGE_ID || null },
     settings: config,
     leads,
     accounts,

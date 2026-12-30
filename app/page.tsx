@@ -171,7 +171,9 @@ export default function Home() {
     if (
       key === "dry" &&
       s.dry &&
-      !confirm("Włączyć wysyłkę przez API Meta dla nowych leadów?")
+      !confirm(
+        "Włączyć wysyłkę przez API Meta i automatyczne komentarze Patchright w skonfigurowanych grupach dla nowych leadów?",
+      )
     )
       return;
     post("settings", { [key]: !s[key] });
@@ -528,6 +530,33 @@ export default function Home() {
           )}
           {tab === 2 && (
             <>
+              <article className="panel pad">
+                <h2>Facebook · Patchright</h2>
+                {data.facebook.pageId && data.facebook.groups.length ? (
+                  <>
+                    <p>
+                      Strona {data.facebook.pageId} ·{" "}
+                      {accounts.find((a) => a.pageId === data.facebook.pageId)
+                        ?.name || "Dodaj stronę poniżej"}
+                    </p>
+                    <p>Dozwolone grupy · {data.facebook.groups.join(", ")}</p>
+                    <p>
+                      {s.dry
+                        ? "Symulacja jest aktywna. Worker nie uruchomi przeglądarki."
+                        : "Przed publikacją worker sprawdzi sesję i nazwę strony w polu komentarza."}
+                    </p>
+                  </>
+                ) : (
+                  <p>
+                    Automatyczne komentarze są wyłączone. Ustaw FB_PAGE_ID i
+                    FB_GROUP_IDS w pliku .env, a następnie uruchom ponownie
+                    panel i worker.
+                  </p>
+                )}
+                <small>
+                  Logowanie do profilu firmowego · npm run facebook:login
+                </small>
+              </article>
               <form
                 className="panel pad gridform"
                 onSubmit={(e) => submit(e, "accounts")}

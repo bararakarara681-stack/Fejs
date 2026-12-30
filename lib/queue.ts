@@ -1,5 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { filter, similar, generate, parse } from "./core";
+import { groupPage, publish } from "./facebook";
+import type { BrowserContext } from "patchright";
 import { deliver } from "./meta";
 type DB = PrismaClient | Prisma.TransactionClient;
 export async function settings(db: DB) {
@@ -75,7 +77,10 @@ export async function ingest(
       orderBy: { id: "desc" },
     });
     const account = await db.account.findFirst({
-      where: { active: true, pageId: input.groupKey },
+      where: {
+        active: true,
+        pageId: groupPage(input.groupKey) ?? input.groupKey,
+      },
     });
     return await db.$transaction(async (tx) => {
       const result = await tx.lead.update({
@@ -147,7 +152,10 @@ export function midnight() {
   d.setHours(0, 0, 0, 0);
   return d;
 }
-export async function tick(db: PrismaClient) {
+export async function tick(
+  db: PrismaClient,
+  openBrowser?: (pageId: string) => Promise<BrowserContext>,
+) {
   const s = await settings(db);
   if (s.paused) return;
   const task = await db.task.findFirst({
@@ -197,14 +205,63 @@ export async function tick(db: PrismaClient) {
       }))
     )
       result = "DUPLICATE_DM";
-    else result = await deliver(task);
+    else if (
+      task.kind === "COMMENT" &&
+      account &&
+      groupPage(lead.groupKey) === account.pageId &&
+      openBrowser
+    ) {
+      const ctx = await openBrowser(account.pageId).catch(() => null);
+      if (!ctx) result = "BROWSER_UNAVAILABLE";
+      else
+        try {
+          const page = await ctx.newPage();
+          const url = lead.url.replace(
+            "https://facebook.com/",
+            "https://www.facebook.com/",
+          );
+          result = await publish(
+            page,
+            { url, text: task.text, name: account.name },
+            async () => {
+              const rule = await settings(db);
+              const active = await db.account.findFirst({
+                where: { id: account.id, active: true, name: account.name },
+              });
+              return (
+                !!active &&
+                !rule.paused &&
+                !rule.dry &&
+                groupPage(lead.groupKey) === active.pageId &&
+                (await db.task.count({ where: sent })) < rule.daily &&
+                (await db.task.count({ where: { ...sent, accountId } })) <
+                  active.daily
+              );
+            },
+          );
+        } finally {
+          await ctx.close().catch(() => {});
+        }
+    } else result = await deliver(task);
   } catch {
     result = "UNKNOWN_DELIVERY";
   }
-  const expired = ["SESSION_EXPIRED", "TOKEN_MISSING"].includes(result);
+  if (result === "INTERRUPTED") {
+    await db.task.update({ where: { id }, data: { status: "QUEUED" } });
+    return;
+  }
+  const expired = ["SESSION_EXPIRED", "TOKEN_MISSING", "CHECKPOINT"].includes(
+    result,
+  );
   const status = ["SIMULATED", "SENT", "MANUAL"].includes(result)
     ? result
-    : ["LIMIT", "ACCOUNT_PAUSED", "DM_BLOCKED", "DUPLICATE_DM"].includes(result)
+    : [
+          "LIMIT",
+          "ACCOUNT_PAUSED",
+          "DM_BLOCKED",
+          "DUPLICATE_DM",
+          "DUPLICATE_COMMENT",
+        ].includes(result)
       ? "SKIPPED"
       : "FAILED";
   await db.$transaction(async (tx) => {

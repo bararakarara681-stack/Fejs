@@ -16,10 +16,11 @@ services:
       timeout: 5s
       retries: 5
   worker:
+    init: true
     <<: *fejs
     depends_on:
       web:
         condition: service_healthy
-    command: ["./node_modules/.bin/tsx", "worker.ts"]
+    command: ["xvfb-run", "-a", "./node_modules/.bin/tsx", "worker.ts"]
 volumes:
   store:

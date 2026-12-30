@@ -52,6 +52,7 @@ it("protects writes, ingests a Discord embed and serves state", async () => {
   ).json();
   expect(state.leads[0].tasks).toHaveLength(2);
   expect(state.settings.maxKm).toBe(200);
+  expect(state.facebook).toMatchObject({ groups: [], pageId: null });
   await db.$disconnect();
 });
 it("rejects foreign hosts and cross-origin access", async () => {

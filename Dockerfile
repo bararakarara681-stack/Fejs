@@ -1,4 +1,6 @@
 FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends chromium xvfb xauth && rm -rf /var/lib/apt/lists/*
+ENV CHROMIUM=/usr/bin/chromium
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1 TZ=Europe/Warsaw
 COPY package*.json ./

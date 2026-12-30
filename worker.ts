@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { openProfile } from "./lib/browser";
 import { Client, GatewayIntentBits as Intent } from "discord.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { db } from "./lib/db";
@@ -43,12 +44,15 @@ async function run() {
     await log(db, "UNKNOWN_DELIVERY", t.leadId, t.accountId, "ERROR");
   }
   console.log("Fejs worker ready");
+  const heartbeat = () =>
+    writeFile(
+      "data/worker.json",
+      JSON.stringify({ time: Date.now(), discord: client.isReady() }),
+    ).catch(() => console.error("Worker heartbeat failed"));
+  await heartbeat();
+  const timer = setInterval(heartbeat, 5000);
   while (!stop) {
     try {
-      await writeFile(
-        "data/worker.json",
-        JSON.stringify({ time: Date.now(), discord: client.isReady() }),
-      );
       await db.lead.updateMany({
         where: {
           status: "GENERATING",
@@ -56,7 +60,7 @@ async function run() {
         },
         data: { status: "FAILED", reason: "INTERRUPTED" },
       });
-      await tick(db);
+      await tick(db, openProfile);
     } catch (e) {
       console.error(
         "Worker cycle failed",
@@ -65,6 +69,7 @@ async function run() {
     }
     await delay(2000);
   }
+  clearInterval(timer);
   await client.destroy();
   await db.$disconnect();
 }
